@@ -28,7 +28,7 @@ img.bill{width:100%;border-radius:8px;margin-top:6px}
 <script>
 const $=s=>document.querySelector(s);
 function h(t,a={},...c){const e=document.createElement(t);for(const k in a){if(k.startsWith('on'))e[k]=a[k];else if(k==='class')e.className=a[k];else e.setAttribute(k,a[k])}c.flat().forEach(x=>{if(x!=null&&x!==false)e.append(x instanceof Node?x:document.createTextNode(x))});return e}
-let db,S={items:[],sales:[],bills:[],meta:null},tab='stock',billFile=null,msg=null,ask=null,pending=null,fallback=null,big=null,saleItem='',saleQty='1',saleAmt='';
+let db,S={items:[],sales:[],bills:[],meta:null},tab='stock',period='today',denied=false,billFile=null,msg=null,ask=null,pending=null,fallback=null,big=null,saleItem='',saleQty='1',saleAmt='';
 const run=(n,m,f)=>new Promise((res,rej)=>{const t=db.transaction(n,m);const r=f(t.objectStore(n));t.oncomplete=()=>res(r.result);t.onerror=()=>rej(t.error);t.onabort=()=>rej(t.error)});
 const all=n=>run(n,'readonly',s=>s.getAll());
 const put=(n,o)=>run(n,'readwrite',s=>s.put(o));
@@ -38,7 +38,7 @@ const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,6);
 const pad=n=>String(n).padStart(2,'0');
 const today=()=>{const d=new Date();return d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate())};
 const num=v=>{const n=parseFloat(v);return isNaN(n)?0:n};
-async function load(){S.items=await all('items');S.sales=await all('sales');S.bills=await all('bills');S.meta=(await all('meta')).find(m=>m.id==='backup')||null}
+async function load(){S.items=await all('items');S.sales=await all('sales');S.bills=await all('bills');const mm=await all('meta');S.meta=mm.find(m=>m.id==='backup')||null;S.prefs=mm.find(m=>m.id==='prefs')||null}
 async function act(f,ok){try{await f();await load();msg=ok?{t:ok}:null}catch(e){msg={t:'Something went wrong: '+(e&&e.message||e),e:1}}ask=null;render()}
 function openDB(){return new Promise((res,rej)=>{const r=indexedDB.open('dukaan',1);r.onupgradeneeded=()=>{['items','sales','bills','meta'].forEach(n=>r.result.createObjectStore(n,{keyPath:'id'}))};r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)})}
 function twoTap(key,label,fn){return ask===key?h('button',{class:'s d',onclick:fn},'Sure? Tap to delete'):h('button',{class:'s d',onclick:()=>{ask=key;render()}},label)}
@@ -51,15 +51,15 @@ function stockTab(){
     return h('div',{class:'card'},
       h('b',{},i.name),' ',h('span',{class:'sm'},[i.brand,i.size].filter(Boolean).join(' • ')),
       h('div',{class:i.qty<=3?'low':''},'Stock: '+i.qty+' pcs'+(i.qty<=3?' ⚠ low':'')),
-      h('div',{class:'sm'},'Cost ₹'+i.cost+' • Sale ₹'+i.price),
-      h('div',{class:'row'},add,h('button',{class:'s',onclick:()=>{const n=Math.floor(num(add.value));if(n<=0)return;act(()=>put('items',{...i,qty:i.qty+n}),'Stock increased')}},'+ Add'),twoTap('i'+i.id,'Delete',()=>act(()=>del('items',i.id),'Item deleted'))))});
+      h('div',{class:'sm'},'Cost ₹'+i.cost+' • Sale ₹'+i.price),h('div',{class:'sm'},'Added: '+(i.added||'-')+((i.log&&i.log.length)?' • Last restock: '+i.log[i.log.length-1].d+' (+'+i.log[i.log.length-1].n+')':'')),
+      h('div',{class:'row'},add,h('button',{class:'s',onclick:()=>{const n=Math.floor(num(add.value));if(n<=0)return;act(()=>put('items',{...i,qty:i.qty+n,log:[...(i.log||[]),{d:today(),n}]}),'Stock increased')}},'+ Add'),twoTap('i'+i.id,'Delete',()=>act(()=>del('items',i.id),'Item deleted'))))});
   return h('div',{},
     low.length?h('div',{class:'m e'},'Low stock: '+low.map(i=>i.name+' ('+i.qty+')').join(', ')):null,
     h('div',{class:'card'},h('b',{},'New item'),fld('n','Name (e.g. Vest)'),fld('b','Brand'),fld('s','Size'),
-      h('div',{class:'row'},fld('q','Quantity','number'),fld('c','Cost price ₹','number'),fld('p','Selling price ₹','number')),
+      h('div',{class:'row'},fld('q','Quantity','number'),fld('c','Cost ₹','number'),fld('p','Price ₹','number')),
       h('button',{class:'b',onclick:()=>{const n=f.n.value.trim();if(!n){msg={t:'Enter a name',e:1};render();return}
-        act(()=>put('items',{id:uid(),name:n,brand:f.b.value.trim(),size:f.s.value.trim(),qty:Math.floor(num(f.q.value)),cost:num(f.c.value),price:num(f.p.value)}),'Item added')}},'Save')),
-    h('h2',{},'Stock ('+S.items.length+' items)'),list.length?list:h('div',{class:'sm'},'No items yet.'));
+        act(()=>put('items',{id:uid(),name:n,brand:f.b.value.trim(),size:f.s.value.trim(),qty:Math.floor(num(f.q.value)),cost:num(f.c.value),price:num(f.p.value),added:today(),log:[]}),'Item added')}},'Save')),
+    h('h2',{},'Items: '+S.items.length),list.length?list:h('div',{class:'sm'},'No items yet.'));
 }
 function saleTab(){
   const cust=h('input',{placeholder:'Customer name (optional)'});
@@ -67,11 +67,11 @@ function saleTab(){
     h('option',{value:''},'— Choose item —'),S.items.map(i=>{const o=h('option',{value:i.id},i.name+' '+(i.brand||'')+' '+(i.size||'')+' (stock '+i.qty+')');if(i.id===saleItem)o.selected=true;return o}));
   const q=h('input',{type:'number',inputmode:'numeric',value:saleQty,oninput:()=>{saleQty=q.value;const it=S.items.find(i=>i.id===saleItem);if(it){saleAmt=String(it.price*num(q.value));amt.value=saleAmt}}});
   const amt=h('input',{type:'number',inputmode:'decimal',value:saleAmt,placeholder:'Total amount ₹',oninput:()=>{saleAmt=amt.value}});
-  const t=today();const ts=S.sales.filter(s=>s.date===t);const tot=ts.reduce((a,s)=>a+s.amount,0);
-  const rec=[...S.sales].sort((a,b)=>b.ts-a.ts).slice(0,30).map(s=>h('div',{class:'card'},
+  const t=today();const inP=s=>period==='all'||(period==='today'&&s.date===t)||(period==='month'&&s.date.slice(0,7)===t.slice(0,7))||(period==='year'&&s.date.slice(0,4)===t.slice(0,4));const ts=S.sales.filter(inP);const tot=ts.reduce((a,s)=>a+s.amount,0);
+  const rec=[...S.sales].filter(inP).sort((a,b)=>b.ts-a.ts).slice(0,100).map(s=>h('div',{class:'card'},
     h('b',{},s.itemName),' × '+s.qty+' = ₹'+s.amount,h('div',{class:'sm'},s.date+(s.customer?' • '+s.customer:'')),
     twoTap('s'+s.id,'Delete (restore stock)',()=>act(async()=>{const it=S.items.find(i=>i.id===s.itemId);if(it)await put('items',{...it,qty:it.qty+s.qty});await del('sales',s.id)},'Sale deleted, stock restored'))));
-  return h('div',{},h('div',{class:'m'},'Sales today: ₹'+tot+' ('+ts.length+' entries)'),
+  return h('div',{},h('div',{class:'row'},[['today','Today'],['month','This month'],['year','This year'],['all','All']].map(([k,l])=>h('button',{class:'s',style:period===k?'background:var(--ac);color:#fff':'',onclick:()=>{period=k;render()}},l))),h('div',{class:'m'},'Total: ₹'+tot+' ('+ts.length+' entries)'),
     h('div',{class:'card'},h('b',{},'New sale'),cust,sel,h('div',{class:'row'},q,amt),
       h('button',{class:'b',onclick:()=>{const it=S.items.find(i=>i.id===saleItem),n=Math.floor(num(saleQty));
         if(!it){msg={t:'Choose an item first',e:1};render();return}
@@ -108,8 +108,8 @@ function backupTab(){
   const rf=h('input',{type:'file',accept:'.json,application/json'});
   const last=S.meta?new Date(S.meta.ts).toLocaleDateString('en-IN'):'Never';
   return h('div',{},h('div',{class:'card'},h('b',{},'Backup (most important)'),
-    h('p',{class:'sm'},'If browser data is cleared or you change phones, everything can be lost. A backup file brings it all back. Take a backup once a week and send the file to Google Drive or WhatsApp.'),
-    h('div',{},'Last backup: '+last),h('button',{class:'b',onclick:doBackup},'Download backup'),
+    h('p',{class:'sm'},'If browser data is cleared or you change phones, everything can be lost. A backup file brings it all back. Take a backup now and then and send the file to Google Drive or WhatsApp.'),
+    h('div',{},'Last backup: '+last),h('button',{class:'b',onclick:doBackup},'Download backup'),h('button',{class:'b',style:'background:var(--card);color:var(--fg);border:1px solid var(--bd)',onclick:()=>act(()=>put('meta',{...(S.prefs||{id:'prefs',welcomed:true}),auto:!(S.prefs&&S.prefs.auto)}),'Auto backup updated')},'Auto backup: '+((S.prefs&&S.prefs.auto)?'ON':'OFF')),
     fallback?h('textarea',{rows:'6',readonly:'readonly'},fallback):null),
     h('div',{class:'card'},h('b',{},'Restore data'),h('p',{class:'sm'},'Choose a backup file. This will replace the current data.'),rf,
       h('button',{class:'b',onclick:async()=>{const f=rf.files[0];if(!f){msg={t:'Choose a backup file first',e:1};render();return}
@@ -117,16 +117,18 @@ function backupTab(){
     pending?h('div',{class:'card'},'File is valid: '+pending.items.length+' items, '+pending.sales.length+' sales, '+pending.bills.length+' bills.',
       h('button',{class:'b',onclick:()=>act(async()=>{for(const n of['items','sales','bills'])await clr(n);for(const n of['items','sales','bills'])for(const o of pending[n])await put(n,o);pending=null},'Data restored')},'Yes, restore')):null);
 }
-function render(){
+function welcome(){const app=$('#app');app.replaceChildren(denied?h('div',{class:'card'},h('b',{},'No problem.'),h('p',{},'The app cannot save anything on this phone without this permission, so it stays closed. Reload this page if you change your mind.')):h('div',{class:'card'},h('h2',{},'Before you start'),h('p',{},'Shop Manager keeps your shop data (items, sales, bill photos) only inside the browser of this phone. Nothing is sent to anyone or uploaded anywhere.'),h('p',{},'To protect your data, the app can also save a backup file to your Downloads folder automatically, at most once a day and only when something changed. Your browser may ask to allow multiple downloads. Tap Allow.'),h('p',{class:'sm'},'This is normal app code and it is safe. You can switch auto backup off any time in the Backup tab.'),h('button',{class:'b',onclick:async()=>{try{await put('meta',{id:'prefs',welcomed:true,auto:true,autoDay:'',sig:''});await load();if(navigator.storage&&navigator.storage.persist)navigator.storage.persist().catch(()=>{});render();autoBackup()}catch(e){msg={t:'Error: '+(e&&e.message||e),e:1};render()}}},'Continue'),h('button',{class:'b',style:'background:var(--bad)',onclick:()=>{denied=true;welcome()}},"Don't allow")))}
+async function autoBackup(){const p=S.prefs;if(!p||!p.auto)return;const sig=S.items.length+'-'+S.sales.length+'-'+S.bills.length+'-'+S.items.reduce((a,i)=>a+i.qty,0);if(sig==='0-0-0-0'||sig===p.sig||p.autoDay===today())return;try{const data=JSON.stringify({v:1,saved:Date.now(),items:S.items,sales:S.sales,bills:S.bills});const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([data],{type:'application/json'}));a.download='dukaan-backup-'+today()+'.json';document.body.append(a);a.click();a.remove();await put('meta',{id:'backup',ts:Date.now()});await put('meta',{...p,sig,autoDay:today()});await load();msg={t:'Auto backup saved to your Downloads folder.'};render()}catch(e){}}
+function render(){if(!S.prefs||!S.prefs.welcomed)return welcome();
   const tabs=[['stock','📦 Stock'],['sale','💰 Sales'],['bill','🧾 Bills'],['bk','💾 Backup']];
-  const help={stock:'Add your shop items here. When new stock arrives, tap + Add.',sale:'Record each customer sale here. Stock reduces automatically.',bill:'Save photos of supplier bills here. They are shown by date.',bk:'Take a backup at least once a week.'};
-  const stale=(S.items.length+S.sales.length+S.bills.length)>0&&(!S.meta||Date.now()-S.meta.ts>7*864e5);
+  const help={stock:'Add your shop items here. When new stock arrives, tap + Add.',sale:'Record each customer sale here. Stock reduces automatically.',bill:'Save photos of supplier bills here. They are shown by date.',bk:'Take a backup once in a while to keep your data safe.'};
+  const dts=[...S.items.map(i=>i.added),...S.sales.map(x=>x.date),...S.bills.map(b=>b.date)].filter(Boolean).sort();const ref=S.meta?S.meta.ts:(dts[0]?new Date(dts[0]).getTime():Date.now());const stale=dts.length>0&&Date.now()-ref>30*864e5;
   const body={stock:stockTab,sale:saleTab,bill:billTab,bk:backupTab}[tab]();
-  const app=$('#app');app.replaceChildren(
+  const app=$('#app');app.replaceChildren(...[
     h('nav',{},tabs.map(([k,l])=>h('button',{class:tab===k?'on':'',onclick:()=>{tab=k;msg=null;ask=null;render()}},l))),
-    stale&&tab!=='bk'?h('div',{class:'m e'},'⚠ It has been more than 7 days since your last backup. Open the "Backup" tab and take one.'):null,
-    msg?h('div',{class:'m'+(msg.e?' e':'')},msg.t):null,h('div',{class:'sm',style:'margin:4px 2px'},help[tab]),body)}
-(async()=>{try{db=await openDB();await load();if(navigator.storage&&navigator.storage.persist)navigator.storage.persist().catch(()=>{});render()}
+    stale&&tab!=='bk'?h('div',{class:'m e'},'⚠ Reminder: no backup in over 30 days. Open the "Backup" tab and take one.'):null,
+    msg?h('div',{class:'m'+(msg.e?' e':'')},msg.t):null,h('div',{class:'sm',style:'margin:4px 2px'},help[tab]),body].filter(Boolean))}
+(async()=>{try{db=await openDB();await load();if(navigator.storage&&navigator.storage.persist)navigator.storage.persist().catch(()=>{});render();autoBackup()}
 catch(e){$('#app').textContent='Storage could not be opened: '+(e&&e.message||e)+'. Open it in a normal (non-incognito) Chrome tab.'}})();
 if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
 </script></body></html>
