@@ -28,7 +28,7 @@ img.bill{width:100%;border-radius:8px;margin-top:6px}
 <script>
 const $=s=>document.querySelector(s);
 function h(t,a={},...c){const e=document.createElement(t);for(const k in a){if(k.startsWith('on'))e[k]=a[k];else if(k==='class')e.className=a[k];else e.setAttribute(k,a[k])}c.flat().forEach(x=>{if(x!=null&&x!==false)e.append(x instanceof Node?x:document.createTextNode(x))});return e}
-let db,S={items:[],sales:[],bills:[],meta:null},tab='stock',period='today',denied=false,billFile=null,msg=null,ask=null,pending=null,fallback=null,big=null,saleItem='',saleQty='1',saleAmt='';
+let db,S={items:[],sales:[],bills:[],meta:null},tab='stock',period='today',denied=false,billFile=null,msg=null,ask=null,pending=null,fallback=null,big=null,saleItem='',saleName='',saleQty='1',saleAmt='';
 const run=(n,m,f)=>new Promise((res,rej)=>{const t=db.transaction(n,m);const r=f(t.objectStore(n));t.oncomplete=()=>res(r.result);t.onerror=()=>rej(t.error);t.onabort=()=>rej(t.error)});
 const all=n=>run(n,'readonly',s=>s.getAll());
 const put=(n,o)=>run(n,'readwrite',s=>s.put(o));
@@ -64,17 +64,17 @@ function stockTab(){
 function saleTab(){
   const cust=h('input',{placeholder:'Customer name (optional)'});
   const sel=h('select',{onchange:()=>{saleItem=sel.value;const it=S.items.find(i=>i.id===saleItem);saleAmt=it?String(it.price*num(saleQty)):'';render()}},
-    h('option',{value:''},'— Choose item —'),S.items.map(i=>{const o=h('option',{value:i.id},i.name+' '+(i.brand||'')+' '+(i.size||'')+' (stock '+i.qty+')');if(i.id===saleItem)o.selected=true;return o}));
+    h('option',{value:''},'— Choose item —'),(()=>{const o=h('option',{value:'__quick'},'✏️ Quick sale (not in stock)');if(saleItem==='__quick')o.selected=true;return o})(),S.items.map(i=>{const o=h('option',{value:i.id},i.name+' '+(i.brand||'')+' '+(i.size||'')+' (stock '+i.qty+')');if(i.id===saleItem)o.selected=true;return o}));
   const q=h('input',{type:'number',inputmode:'numeric',value:saleQty,oninput:()=>{saleQty=q.value;const it=S.items.find(i=>i.id===saleItem);if(it){saleAmt=String(it.price*num(q.value));amt.value=saleAmt}}});
   const amt=h('input',{type:'number',inputmode:'decimal',value:saleAmt,placeholder:'Total amount ₹',oninput:()=>{saleAmt=amt.value}});
-  const t=today();const inP=s=>period==='all'||(period==='today'&&s.date===t)||(period==='month'&&s.date.slice(0,7)===t.slice(0,7))||(period==='year'&&s.date.slice(0,4)===t.slice(0,4));const ts=S.sales.filter(inP);const tot=ts.reduce((a,s)=>a+s.amount,0);
+  const qn=h('input',{placeholder:'Item name (e.g. Blue shirt)',value:saleName,oninput:()=>{saleName=qn.value}});const t=today();const inP=s=>period==='all'||(period==='today'&&s.date===t)||(period==='month'&&s.date.slice(0,7)===t.slice(0,7))||(period==='year'&&s.date.slice(0,4)===t.slice(0,4));const ts=S.sales.filter(inP);const tot=ts.reduce((a,s)=>a+s.amount,0);
   const rec=[...S.sales].filter(inP).sort((a,b)=>b.ts-a.ts).slice(0,100).map(s=>h('div',{class:'card'},
     h('b',{},s.itemName),' × '+s.qty+' = ₹'+s.amount,h('div',{class:'sm'},s.date+(s.customer?' • '+s.customer:'')),
     twoTap('s'+s.id,'Delete (restore stock)',()=>act(async()=>{const it=S.items.find(i=>i.id===s.itemId);if(it)await put('items',{...it,qty:it.qty+s.qty});await del('sales',s.id)},'Sale deleted, stock restored'))));
   return h('div',{},h('div',{class:'row'},[['today','Today'],['month','This month'],['year','This year'],['all','All']].map(([k,l])=>h('button',{class:'s',style:period===k?'background:var(--ac);color:#fff':'',onclick:()=>{period=k;render()}},l))),h('div',{class:'m'},'Total: ₹'+tot+' ('+ts.length+' entries)'),
-    h('div',{class:'card'},h('b',{},'New sale'),cust,sel,h('div',{class:'row'},q,amt),
+    h('div',{class:'card'},h('b',{},'New sale'),cust,sel,(saleItem==='__quick'?qn:null),h('div',{class:'row'},q,amt),
       h('button',{class:'b',onclick:()=>{const it=S.items.find(i=>i.id===saleItem),n=Math.floor(num(saleQty));
-        if(!it){msg={t:'Choose an item first',e:1};render();return}
+        if(saleItem==='__quick'){const nm=saleName.trim();if(!nm){msg={t:'Type the item name',e:1};render();return}if(n<=0){msg={t:'Enter a valid quantity',e:1};render();return}if(saleAmt===''){msg={t:'Enter the total amount',e:1};render();return}act(async()=>{await put('sales',{id:uid(),ts:Date.now(),date:today(),customer:cust.value.trim(),itemId:null,itemName:nm,qty:n,amount:num(saleAmt)});saleQty='1';saleAmt='';saleName=''},'Quick sale saved (stock not changed)');return}if(!it){msg={t:'Choose an item, or pick Quick sale',e:1};render();return}
         if(n<=0){msg={t:'Enter a valid quantity',e:1};render();return}
         if(n>it.qty){msg={t:'Only '+it.qty+' pcs in stock',e:1};render();return}
         const a=saleAmt===''?it.price*n:num(saleAmt);
