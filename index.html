@@ -127,8 +127,8 @@ function render(){if(!S.prefs||!S.prefs.welcomed)return welcome();
   const app=$('#app');app.replaceChildren(...[
     h('nav',{},tabs.map(([k,l])=>h('button',{class:tab===k?'on':'',onclick:()=>{tab=k;msg=null;ask=null;render()}},l))),
     stale&&tab!=='bk'?h('div',{class:'m e'},'⚠ Reminder: no backup in over 30 days. Open the "Backup" tab and take one.'):null,
-    msg?h('div',{class:'m'+(msg.e?' e':'')},msg.t):null,h('div',{class:'sm',style:'margin:4px 2px'},help[tab]),body].filter(Boolean))}
+    msg?h('div',{class:'m'+(msg.e?' e':'')},msg.t):null,h('div',{class:'sm',style:'margin:4px 2px'},help[tab]),body,h('div',{class:'sm',style:'margin:18px 2px;text-align:center'},'App version 3')].filter(Boolean))}
 (async()=>{try{db=await openDB();await load();if(navigator.storage&&navigator.storage.persist)navigator.storage.persist().catch(()=>{});render();autoBackup()}
 catch(e){$('#app').textContent='Storage could not be opened: '+(e&&e.message||e)+'. Open it in a normal (non-incognito) Chrome tab.'}})();
-if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
+if('serviceWorker' in navigator){const had=navigator.serviceWorker.controller;navigator.serviceWorker.addEventListener('controllerchange',()=>{if(had)location.reload()});navigator.serviceWorker.register('sw.js').catch(()=>{})}
 </script></body></html>
